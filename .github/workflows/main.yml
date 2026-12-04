@@ -1,0 +1,44 @@
+# 從原作者的專案取得最新版本
+# 使用方式：GitHub 專案頁 → Actions → 「從原作者更新」→ Run workflow
+# 更新會推送到 main，Cloudflare 會自動重新部署（資料表變更也會自動套用）。
+name: 從原作者更新
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # ↓ 原作者：發布前改成你自己的「GitHub 帳號/專案名稱」
+  UPSTREAM_REPO: changjustin75-collab/homeroom
+  UPSTREAM_BRANCH: main
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 取得原作者最新版本
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --depth 1 upstream "${UPSTREAM_BRANCH}"
+
+          # 保留自己的 wrangler.jsonc（裡面可能有自動建立的資料庫 ID）
+          cp wrangler.jsonc /tmp/wrangler.mine.jsonc
+          git checkout "upstream/${UPSTREAM_BRANCH}" -- .
+          if ! diff -q wrangler.jsonc /tmp/wrangler.mine.jsonc > /dev/null; then
+            echo "::warning::原作者的 wrangler.jsonc 與你的不同，已保留你的版本。若更新說明提到新增設定，請手動比對。"
+          fi
+          cp /tmp/wrangler.mine.jsonc wrangler.jsonc
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "已經是最新版本"
+          else
+            git commit -m "更新至原作者最新版本"
+            git push
+          fi
