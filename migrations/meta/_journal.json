@@ -15,6 +15,13 @@
       "when": 1796354960405,
       "tag": "0001_app_config",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796359095400,
+      "tag": "0002_messages_images",
+      "breakpoints": true
     }
   ]
 }

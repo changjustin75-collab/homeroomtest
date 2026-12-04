@@ -8,6 +8,7 @@ import {
 import { enqueuePush, notifyUsers } from "./lib/notify";
 import { inQuietHours, twDate } from "./lib/util";
 import type { AppConfig } from "./lib/config";
+import { cleanupOrphanImages } from "./routes/images";
 
 type Db = DrizzleD1Database<typeof schema>;
 
@@ -39,6 +40,7 @@ export async function dailyContactDigest(env: Env, db: Db, cfg: AppConfig) {
 
 /** 每 30 分鐘：勿擾時段已結束的人 → 合併成一則補發 */
 export async function flushDeferred(env: Env, db: Db) {
+  await cleanupOrphanImages(env);
   const pending = await db
     .select({ userId: deferredNotifications.userId, n: count() })
     .from(deferredNotifications)

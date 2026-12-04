@@ -9,6 +9,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
+  blob,
   sqliteTable,
   text,
   integer,
@@ -119,6 +120,7 @@ export const contactEntries = sqliteTable(
     authorId: text("author_id").notNull().references(() => users.id),
     subject: text("subject").notNull(), // 導師填「班級事務」
     content: text("content").notNull(),
+    imageIds: text("image_ids"), // 附圖 id，以逗號分隔（最多 4 張）
     createdAt: integer("created_at").notNull().default(now),
     updatedAt: integer("updated_at"),
   },
@@ -221,3 +223,60 @@ export const appConfig = sqliteTable("app_config", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
 });
+
+/* ---------- 親師一對一對話（每位學生 × 家長 × 老師一個對話） ---------- */
+export const conversations = sqliteTable(
+  "conversations",
+  {
+    id: text("id").primaryKey(),
+    classId: text("class_id").notNull().references(() => classes.id),
+    studentId: text("student_id").notNull().references(() => students.id),
+    parentId: text("parent_id").notNull().references(() => users.id),
+    teacherId: text("teacher_id").notNull().references(() => users.id),
+    lastMessageAt: integer("last_message_at"),
+    lastSenderId: text("last_sender_id"),
+    lastPreview: text("last_preview"),
+    parentLastRead: integer("parent_last_read").notNull().default(0),
+    teacherLastRead: integer("teacher_last_read").notNull().default(0),
+    createdAt: integer("created_at").notNull().default(now),
+  },
+  (t) => [
+    uniqueIndex("conv_unique").on(t.studentId, t.parentId, t.teacherId),
+    index("conv_parent").on(t.parentId),
+    index("conv_teacher").on(t.teacherId),
+  ],
+);
+
+/* ---------- 訊息：不提供刪除，保留完整紀錄（避免爭議） ---------- */
+export const messages = sqliteTable(
+  "messages",
+  {
+    id: text("id").primaryKey(),
+    conversationId: text("conversation_id").notNull().references(() => conversations.id),
+    senderId: text("sender_id").notNull().references(() => users.id),
+    body: text("body").notNull(),
+    imageId: text("image_id"),
+    createdAt: integer("created_at").notNull(), // 毫秒，排序用
+  },
+  (t) => [index("msg_conv_time").on(t.conversationId, t.createdAt)],
+);
+
+/* ---------- 圖片：前端壓縮後存 D1（不需 R2、不需綁信用卡） ---------- */
+export const images = sqliteTable(
+  "images",
+  {
+    id: text("id").primaryKey(),
+    classId: text("class_id").notNull().references(() => classes.id),
+    uploaderId: text("uploader_id").notNull().references(() => users.id),
+    kind: text("kind", { enum: ["contact", "message"] }).notNull(),
+    refId: text("ref_id"), // contact: 聯絡簿 entry id（附上前為 null）；message: 對話 id
+    mime: text("mime").notNull(),
+    size: integer("size").notNull(),
+    data: blob("data", { mode: "buffer" }).notNull(),
+    createdAt: integer("created_at").notNull().default(now),
+  },
+  (t) => [
+    index("images_ref").on(t.kind, t.refId),
+    index("images_created").on(t.createdAt),
+  ],
+);

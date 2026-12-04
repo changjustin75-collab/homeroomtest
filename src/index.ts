@@ -12,6 +12,8 @@ import { admin } from "./routes/admin";
 import { contact } from "./routes/contact";
 import { leave } from "./routes/leave";
 import { push } from "./routes/push";
+import { imagesRoute } from "./routes/images";
+import { messagesRoute } from "./routes/messages";
 import { dailyContactDigest, flushDeferred } from "./jobs";
 
 const app = new Hono<AppEnv>().basePath("/api");
@@ -54,6 +56,8 @@ app.route("/admin", admin);
 app.route("/contact", contact);
 app.route("/leave", leave);
 app.route("/push", push);
+app.route("/images", imagesRoute);
+app.route("/messages", messagesRoute);
 
 app.onError((err, c) => {
   console.error(err);

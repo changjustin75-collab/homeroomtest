@@ -3,8 +3,9 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import type { AppEnv } from "../env";
 import {
   students, guardians, users, inviteCodes, classMembers, classes,
-  contactEntries, contactSigns, leaveRequests, auditLogs,
+  contactEntries, contactSigns, leaveRequests, auditLogs, conversations, messages,
 } from "../db/schema";
+import { imageUsage } from "./images";
 import { requireLogin, requireHomeroom } from "../lib/session";
 import { notifyUsers } from "../lib/notify";
 import { clip, newCode, newId } from "../lib/util";
@@ -30,6 +31,9 @@ admin.put("/class", async (c) => {
   await audit(c, c.get("user")!.id, "class.update", `${schoolYear} ${className}`);
   return c.json({ ok: true });
 });
+
+/* ---------- 圖片空間用量 ---------- */
+admin.get("/usage", async (c) => c.json(await imageUsage(c.get("db"))));
 
 /* ---------- 學生 ---------- */
 admin.get("/students", async (c) => {
@@ -177,6 +181,14 @@ admin.get("/export", async (c) => {
     contactEntries: await db.select().from(contactEntries).where(eq(contactEntries.classId, cid)).all(),
     contactSigns: sids.length ? await db.select().from(contactSigns).where(inArray(contactSigns.studentId, sids)).all() : [],
     leaveRequests: sids.length ? await db.select().from(leaveRequests).where(inArray(leaveRequests.studentId, sids)).all() : [],
+    conversations: await db.select().from(conversations).where(eq(conversations.classId, cid)).all(),
+    messages: await db
+      .select({ id: messages.id, conversationId: messages.conversationId, senderId: messages.senderId, body: messages.body, imageId: messages.imageId, createdAt: messages.createdAt })
+      .from(messages)
+      .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+      .where(eq(conversations.classId, cid))
+      .all(),
+    note: "圖片因檔案較大未包含在匯出檔中",
   };
   await audit(c, c.get("user")!.id, "class.export");
   return c.json(data, 200, {

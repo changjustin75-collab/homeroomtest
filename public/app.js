@@ -4,6 +4,67 @@ const view = $("#view");
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+/** 跳脫後把網址轉成可點的連結（http/https/www.） */
+function linkify(text) {
+  return esc(text).replace(/(https?:\/\/|www\.)[^\s<]+/g, (m) => {
+    // 去掉結尾常見標點（含全形）
+    const trail = m.match(/[)）\]】」』.,，。;；:：!！?？、]+$/)?.[0] ?? "";
+    const url = trail ? m.slice(0, -trail.length) : m;
+    const href = url.startsWith("www.") ? "https://" + url : url;
+    return `<a href="${href}" target="_blank" rel="noopener noreferrer">${url}</a>${trail}`;
+  });
+}
+
+/** 圖片壓縮：長邊 1280px，優先 WebP（Safari 不支援時改 JPEG） */
+async function compressImage(file, maxSide = 1280) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null);
+  let w, h, draw;
+  if (bmp) {
+    ({ width: w, height: h } = bmp);
+    draw = (ctx, W, H) => ctx.drawImage(bmp, 0, 0, W, H);
+  } else {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(file); });
+    w = img.naturalWidth; h = img.naturalHeight;
+    draw = (ctx, W, H) => ctx.drawImage(img, 0, 0, W, H);
+  }
+  const k = Math.min(1, maxSide / Math.max(w, h));
+  const W = Math.round(w * k), H = Math.round(h * k);
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+  draw(ctx, W, H);
+  const toBlob = (type, q) => new Promise((ok) => canvas.toBlob(ok, type, q));
+  let blob = await toBlob("image/webp", 0.8);
+  if (!blob || blob.type !== "image/webp") blob = await toBlob("image/jpeg", 0.8);
+  for (let q = 0.7; blob.size > 1_400_000 && q >= 0.4; q -= 0.1) blob = await toBlob("image/jpeg", q);
+  return blob;
+}
+
+async function uploadImage(file, query) {
+  const blob = await compressImage(file);
+  const res = await fetch("/api/images?" + query, { method: "POST", headers: { "content-type": blob.type }, body: blob, credentials: "same-origin" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "上傳失敗");
+  return data.id;
+}
+
+const imgUrl = (id) => `/api/images/${encodeURIComponent(id)}`;
+const thumbs = (ids) => ids?.length
+  ? `<div class="thumbs">${ids.map((id) => `<img src="${imgUrl(id)}" loading="lazy" alt="附圖" data-zoom="${id}" />`).join("")}</div>`
+  : "";
+
+/** 點圖放大 */
+document.addEventListener("click", (e) => {
+  const id = e.target?.dataset?.zoom;
+  if (!id) return;
+  const box = document.createElement("div");
+  box.className = "lightbox";
+  box.innerHTML = `<img src="${imgUrl(id)}" alt="附圖" />`;
+  box.addEventListener("click", () => box.remove());
+  document.body.append(box);
+});
+
 const twToday = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const LEAVE_TYPE = { sick: "病假", personal: "事假", official: "公假", other: "其他" };
 const LEAVE_STATUS = { pending: "待審核", approved: "已核准", rejected: "未核准", cancelled: "已撤回" };
@@ -65,6 +126,7 @@ function roleLabel() {
 
 function renderTabs() {
   const tabs = [["#/", "聯絡簿"]];
+  if (isParent() || isTeacher()) tabs.push(["#/messages", "訊息" + (ME.unreadMessages ? ` <span class="dot">${ME.unreadMessages}</span>` : "")]);
   if (isParent() || ME.user.roles.homeroom) tabs.push(["#/leave", "請假"]);
   if (ME.user.roles.homeroom) tabs.push(["#/admin", "管理"]);
   tabs.push(["#/settings", "設定"]);
@@ -75,15 +137,24 @@ function renderTabs() {
 
 function route() {
   const h = location.hash || "#/";
-  document.querySelectorAll("#tabs a").forEach((a) =>
-    a.classList.toggle("on", h === a.dataset.h || (a.dataset.h !== "#/" && h.startsWith(a.dataset.h)) || (a.dataset.h === "#/" && h.startsWith("#/contact"))),
-  );
+  route.markTabs();
+  clearInterval(route.poll);
+  const mm = h.match(/^#\/messages\/([\w-]+)/);
+  if (mm) return renderConversation(mm[1]);
+  if (h.startsWith("#/messages")) return renderMessages();
   if (h.startsWith("#/leave")) return renderLeave();
   if (h.startsWith("#/admin")) return renderAdmin();
   if (h.startsWith("#/settings")) return renderSettings();
   const m = h.match(/^#\/contact\/(\d{4}-\d{2}-\d{2})/);
   return renderContact(m ? m[1] : twToday());
 }
+
+route.markTabs = () => {
+  const h = location.hash || "#/";
+  document.querySelectorAll("#tabs a").forEach((a) =>
+    a.classList.toggle("on", h === a.dataset.h || (a.dataset.h !== "#/" && h.startsWith(a.dataset.h)) || (a.dataset.h === "#/" && h.startsWith("#/contact"))),
+  );
+};
 
 /* ---------- 登入 ---------- */
 function loginButtons() {
@@ -188,7 +259,8 @@ async function renderContact(date) {
     ? data.entries.map((e) => `
         <div class="card">
           <div class="spread"><h3>${esc(e.subject)}</h3><span class="muted">${esc(e.author)}</span></div>
-          <p>${esc(e.content)}</p>
+          ${e.content ? `<p>${linkify(e.content)}</p>` : ""}
+          ${thumbs(e.imageIds)}
           ${e.authorId === ME.user.id || ME.user.roles.homeroom ? `<p style="margin-top:8px"><button class="small danger" data-del="${e.id}">刪除</button></p>` : ""}
         </div>`).join("")
     : `<p class="muted">這一天還沒有聯絡事項。</p>`;
@@ -209,9 +281,21 @@ async function renderContact(date) {
     <div class="card no-print">
       <h3>新增／更新我的聯絡事項</h3>
       ${ME.user.roles.homeroom ? `<label>科目</label><input id="csub" value="班級事務" maxlength="10" />` : `<p class="muted">科目：${esc(ME.user.roles.subject)}</p>`}
-      <label>內容</label>
-      <textarea id="ctext" maxlength="1000" placeholder="作業、考試、攜帶物品…"></textarea>
-      <p style="margin-top:8px"><button id="csave">儲存</button></p>
+      <label>內容（網址會自動變成連結）</label>
+      <div class="tools">
+        <div id="phrases" class="chips"></div>
+        <div class="row">
+          <select id="ctpl"><option value="">＋ 插入格式…</option>${TEMPLATES.map((t, i) => `<option value="${i}">${esc(t.name)}</option>`).join("")}</select>
+          <button class="ghost small" id="cprev" style="flex:0 0 auto">⤵ 帶入前次內容</button>
+        </div>
+      </div>
+      <textarea id="ctext" maxlength="1000" placeholder="今天要讓家長知道的事…（點上方快捷詞可直接加入一行）"></textarea>
+      <label>附圖（最多 4 張，會自動壓縮）</label>
+      <div id="cimgs" class="thumbs edit"></div>
+      <p class="row" style="margin-top:8px">
+        <label class="filebtn ghost">＋ 加入圖片<input id="cfile" type="file" accept="image/*" multiple hidden /></label>
+        <button id="csave">儲存</button>
+      </p>
       <p class="muted">每天 16:00 會自動推播通知家長。</p>
     </div>` : "";
 
@@ -222,12 +306,23 @@ async function renderContact(date) {
       <strong>${date}</strong>
       <button class="ghost small" onclick="location.hash='#/contact/${shift(date, 1)}'">後一天 ›</button>
     </div>
+    ${isTeacher() ? `
+    <div class="row no-print" style="margin-top:10px">
+      <button class="ghost small" id="dcopy">📋 複製成文字</button>
+      <button class="ghost small" id="dproj">🖥️ 大字顯示</button>
+    </div>` : ""}
     <h2>聯絡事項</h2>
     ${entriesHtml}
     ${signHtml}
     ${editor}
     ${ME.user.roles.homeroom ? `<h2>簽閱狀況</h2><div id="signs"><p class="muted">載入中…</p></div>` : ""}
   `;
+
+  $("#dcopy")?.addEventListener("click", async () => {
+    if (!data.entries.length) return toast("這天還沒有聯絡事項");
+    toast((await copyText(dayText(date, data.entries))) ? "已複製到剪貼簿" : "無法複製，請改用手動選取");
+  });
+  $("#dproj")?.addEventListener("click", () => openProjector(date));
 
   view.querySelectorAll("[data-del]").forEach((b) =>
     b.addEventListener("click", () => confirm("確定刪除這筆？") &&
@@ -238,10 +333,92 @@ async function renderContact(date) {
       await api("/contact/sign", { method: "POST", body: { studentId: b.dataset.sign, date, note } });
       renderContact(date);
     }, "已簽閱")));
-  $("#csave")?.addEventListener("click", () => act(async () => {
-    await api("/contact", { method: "PUT", body: { date, subject: $("#csub")?.value, content: $("#ctext").value } });
-    renderContact(date);
-  }, "已儲存"));
+  if (isTeacher()) {
+    let imgIds = [];
+    const drawImgs = () => {
+      $("#cimgs").innerHTML = imgIds.map((id) => `<span class="thumb"><img src="${imgUrl(id)}" alt="附圖" /><button class="x" data-rm="${id}" title="移除">×</button></span>`).join("");
+      $("#cimgs").querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { imgIds = imgIds.filter((x) => x !== b.dataset.rm); drawImgs(); }));
+    };
+    // 帶入自己在這個科目已寫的內容
+    const prefill = () => {
+      const subj = ME.user.roles.homeroom ? ($("#csub").value.trim() || "班級事務") : ME.user.roles.subject;
+      const mine = data.entries.find((e) => e.authorId === ME.user.id && e.subject === subj);
+      $("#ctext").value = mine?.content ?? "";
+      imgIds = mine ? [...mine.imageIds] : [];
+      drawImgs();
+    };
+    $("#csub")?.addEventListener("change", prefill);
+    prefill();
+
+    const ta = $("#ctext");
+    /** 在結尾加一行（游標移到行尾，方便接著輸入頁數等） */
+    const appendLine = (text) => {
+      const cur = ta.value.replace(/\s+$/, "");
+      ta.value = cur ? `${cur}\n${text}` : text;
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    };
+
+    // 快捷詞（存在這台裝置，可自訂）
+    let phrases = loadPhrases();
+    let editingPhrases = false;
+    const drawPhrases = () => {
+      const box = $("#phrases");
+      if (editingPhrases) {
+        box.innerHTML = `
+          <textarea id="pedit" rows="5" placeholder="一行一個快捷詞">${esc(phrases.join("\n"))}</textarea>
+          <p class="row" style="margin-top:6px"><button class="small" id="psave">儲存快捷詞</button><button class="small ghost" id="preset">恢復預設</button></p>`;
+        $("#psave").addEventListener("click", () => {
+          phrases = $("#pedit").value.split("\n").map((x) => x.trim().slice(0, 30)).filter(Boolean).slice(0, 30);
+          if (!phrases.length) phrases = [...DEFAULT_PHRASES];
+          savePhrases(phrases); editingPhrases = false; drawPhrases(); toast("已儲存");
+        });
+        $("#preset").addEventListener("click", () => { phrases = [...DEFAULT_PHRASES]; savePhrases(phrases); editingPhrases = false; drawPhrases(); });
+        return;
+      }
+      box.innerHTML = phrases.map((p, i) => `<button class="chip" data-p="${i}">${esc(p)}</button>`).join("") +
+        `<button class="chip edit" id="pedit-btn" title="編輯快捷詞">✎</button>`;
+      box.querySelectorAll("[data-p]").forEach((b) => b.addEventListener("click", () => appendLine(phrases[Number(b.dataset.p)])));
+      $("#pedit-btn").addEventListener("click", () => { editingPhrases = true; drawPhrases(); });
+    };
+    drawPhrases();
+
+    // 插入格式
+    $("#ctpl").addEventListener("change", (e) => {
+      const t = TEMPLATES[Number(e.target.value)];
+      e.target.value = "";
+      if (!t) return;
+      const cur = ta.value.replace(/\s+$/, "");
+      ta.value = cur ? `${cur}\n\n${t.text}` : t.text;
+      ta.focus();
+      toast(`已插入「${t.name}」格式`);
+    });
+
+    // 帶入前次內容（同一科目、這天之前最近一次）
+    $("#cprev").addEventListener("click", () => act(async () => {
+      const subj = ME.user.roles.homeroom ? ($("#csub").value.trim() || "班級事務") : ME.user.roles.subject;
+      const prev = await api(`/contact/previous?before=${date}&subject=${encodeURIComponent(subj)}`);
+      if (!prev) { toast(`「${subj}」在這天之前沒有紀錄`); return; }
+      const cur = ta.value.replace(/\s+$/, "");
+      ta.value = cur ? `${cur}\n${prev.content}` : prev.content;
+      ta.focus();
+      toast(`已帶入 ${dayLabel(prev.date)} 的內容`);
+    }));
+    $("#cfile").addEventListener("change", (ev) => act(async () => {
+      const files = [...ev.target.files].slice(0, 4 - imgIds.length);
+      if (ev.target.files.length > files.length) toast("最多 4 張");
+      for (const f of files) {
+        toast("壓縮上傳中…");
+        imgIds.push(await uploadImage(f, "kind=contact"));
+        drawImgs();
+      }
+      ev.target.value = "";
+    }));
+    $("#csave").addEventListener("click", () => act(async () => {
+      await api("/contact", { method: "PUT", body: { date, subject: $("#csub")?.value, content: $("#ctext").value, imageIds: imgIds } });
+      renderContact(date);
+    }, "已儲存"));
+  }
 
   if (ME.user.roles.homeroom) {
     const s = await api(`/contact/signs?date=${date}`);
@@ -251,9 +428,259 @@ async function renderContact(date) {
       <table><tr><th>座號</th><th>姓名</th><th>狀態</th><th>家長回覆</th></tr>
       ${s.rows.map((r) => `<tr><td>${r.seatNo}</td><td>${esc(r.name)}</td>
         <td>${r.signedAt ? `<span class="badge">已簽</span>` : `<span class="badge warn">未簽</span>`}</td>
-        <td>${esc(r.note ?? "")}</td></tr>`).join("")}
+        <td>${linkify(r.note ?? "")}</td></tr>`).join("")}
       </table>`;
   }
+}
+
+/* ---------- 老師寫聯絡簿的輔助工具：快捷詞、格式、複製文字、大字顯示 ---------- */
+const WEEK = "日一二三四五六";
+const dayLabel = (d) => { const t = new Date(d + "T00:00:00Z"); return `${t.getUTCMonth() + 1}/${t.getUTCDate()}（${WEEK[t.getUTCDay()]}）`; };
+const shiftDay = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+
+const PHRASE_KEY = "homeroom-quickwords";
+const DEFAULT_PHRASES = ["作業：", "考試：", "需繳交：", "需攜帶：", "回條請簽名繳回", "課本第　頁", "請家長協助：", "早點休息"];
+function loadPhrases() {
+  try {
+    const v = JSON.parse(localStorage.getItem(PHRASE_KEY) || "null");
+    if (Array.isArray(v) && v.length) return v.map((x) => String(x).slice(0, 30)).filter((x) => x.trim());
+  } catch {}
+  return [...DEFAULT_PHRASES];
+}
+function savePhrases(list) {
+  try { localStorage.setItem(PHRASE_KEY, JSON.stringify(list)); } catch {}
+}
+
+/** 常用格式（帶入後再填寫） */
+const TEMPLATES = [
+  { name: "作業清單", text: "📌 作業\n・\n・\n・" },
+  { name: "考試預告", text: "📝 考試預告\n科目與範圍：\n日期節次：\n複習建議：" },
+  { name: "明日準備", text: "🎒 明天需要準備\n・\n・" },
+  { name: "繳費／回條", text: "📄 繳交提醒\n項目：\n金額（若有）：\n期限：　月　日前" },
+  { name: "活動說明", text: "🗓 活動說明\n名稱：\n時間地點：\n服裝與攜帶：\n家長配合事項：" },
+  { name: "親師座談", text: "🤝 親師座談邀請\n時間：\n地點：\n討論事項：\n若無法出席，歡迎透過訊息與我聯絡。" },
+];
+
+/** 一天的聯絡簿轉成純文字（可貼到其他通訊軟體） */
+function dayText(date, entries) {
+  const blocks = entries.map((e) => {
+    const lines = [`【${e.subject}】`];
+    if (e.content) lines.push(e.content.trim());
+    if (e.imageIds?.length) lines.push(`（含 ${e.imageIds.length} 張圖片，完整內容請登入班級網站）`);
+    return lines.join("\n");
+  });
+  return `${ME.className}｜${dayLabel(date)} 聯絡事項\n\n${blocks.join("\n\n")}`;
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
+/** 大字顯示：上課時投到螢幕，方便學生抄寫 */
+async function openProjector(startDate) {
+  let date = startDate;
+  const box = document.createElement("div");
+  box.className = "projector";
+  box.innerHTML = `
+    <div class="pj-bar">
+      <button class="pj-btn" data-go="-1" title="前一天（←）">‹ 前一天</button>
+      <span class="pj-date"></span>
+      <button class="pj-btn" data-go="1" title="後一天（→）">後一天 ›</button>
+      <span class="pj-gap"></span>
+      <button class="pj-btn" data-size="-1" title="縮小字">字－</button>
+      <button class="pj-btn" data-size="1" title="放大字">字＋</button>
+      <button class="pj-btn" data-close title="離開（Esc）">離開</button>
+    </div>
+    <div class="pj-body"></div>`;
+  document.body.append(box);
+  box.requestFullscreen?.().catch(() => {});
+  const body = box.querySelector(".pj-body");
+  let scale = 1;
+
+  const fit = () => {
+    // 從大字開始縮，直到整頁放得下
+    let size = Math.round(Math.min(window.innerWidth / 14, window.innerHeight / 9) * scale);
+    body.style.fontSize = size + "px";
+    while (size > 16 && body.scrollHeight > body.clientHeight) {
+      size -= 2;
+      body.style.fontSize = size + "px";
+    }
+  };
+
+  const load = async () => {
+    box.querySelector(".pj-date").textContent = dayLabel(date);
+    body.innerHTML = `<p class="pj-empty">載入中…</p>`;
+    const data = await api(`/contact?date=${date}`).catch(() => ({ entries: [] }));
+    body.innerHTML = data.entries.length
+      ? data.entries.map((e) => `
+          <section>
+            <h3>${esc(e.subject)}</h3>
+            ${e.content ? `<p>${esc(e.content)}</p>` : ""}
+            ${e.imageIds?.length ? `<div class="pj-imgs">${e.imageIds.map((id) => `<img src="${imgUrl(id)}" alt="附圖" />`).join("")}</div>` : ""}
+          </section>`).join("")
+      : `<p class="pj-empty">這天沒有聯絡事項</p>`;
+    fit();
+    body.querySelectorAll("img").forEach((i) => i.addEventListener("load", fit));
+  };
+
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", fit);
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    box.remove();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") close();
+    if (e.key === "ArrowLeft") { date = shiftDay(date, -1); load(); }
+    if (e.key === "ArrowRight") { date = shiftDay(date, 1); load(); }
+  };
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.close !== undefined) return close();
+    if (b.dataset.go) { date = shiftDay(date, Number(b.dataset.go)); load(); }
+    if (b.dataset.size) { scale = Math.max(0.5, Math.min(1.6, scale + Number(b.dataset.size) * 0.15)); fit(); }
+  });
+  document.addEventListener("keydown", onKey);
+  window.addEventListener("resize", fit);
+  await load();
+}
+
+/* ---------- 親師訊息 ---------- */
+const fmtTime = (ms) => {
+  const d = new Date(ms + 8 * 3600e3), today = twToday();
+  const day = d.toISOString().slice(0, 10), hm = d.toISOString().slice(11, 16);
+  return day === today ? hm : `${day.slice(5).replace("-", "/")} ${hm}`;
+};
+
+async function renderMessages() {
+  view.innerHTML = `<p class="muted">載入中…</p>`;
+  const [list, ct] = await Promise.all([api("/messages"), api("/messages/contacts")]);
+
+  const starter = ct.role === "parent" ? `
+    <div class="card">
+      <h3>傳訊息給老師</h3>
+      ${ct.kids.length > 1 ? `<label>關於</label><select id="mkid">${ct.kids.map((k) => `<option value="${k.studentId}">${esc(k.studentName)}</option>`).join("")}</select>` : `<input type="hidden" id="mkid" value="${ct.kids[0]?.studentId ?? ""}" />`}
+      <label>老師</label>
+      <select id="mwho">${ct.contacts.map((t) => `<option value="${t.userId}">${esc(t.label)}・${esc(t.name)}</option>`).join("")}</select>
+      <p style="margin-top:8px"><button id="mgo">開始對話</button></p>
+    </div>` : ct.role === "teacher" ? `
+    <div class="card">
+      <h3>聯絡家長</h3>
+      <select id="mwho">${ct.contacts.map((g) => `<option value="${g.studentId}|${g.userId}">${g.seatNo} 號 ${esc(g.studentName)}・${esc(g.relation)}（${esc(g.name)}）</option>`).join("") || `<option value="">尚無已綁定的家長</option>`}</select>
+      <p style="margin-top:8px"><button id="mgo" ${ct.contacts.length ? "" : "disabled"}>開始對話</button></p>
+    </div>` : `<p class="muted">綁定通過後才能傳訊息。</p>`;
+
+  view.innerHTML = `
+    ${starter}
+    <h2>對話</h2>
+    ${list.length ? list.map((c) => `
+      <a class="card conv" href="#/messages/${c.id}">
+        <div class="spread">
+          <strong>${esc(c.otherName)}</strong>
+          <span class="muted">${c.lastMessageAt ? fmtTime(c.lastMessageAt) : ""}</span>
+        </div>
+        <div class="spread">
+          <span class="muted">${c.seatNo ?? ""} 號 ${esc(c.studentName)}・${esc(c.lastPreview ?? "（尚無訊息）")}</span>
+          ${c.unread ? `<span class="dot">新</span>` : ""}
+        </div>
+      </a>`).join("") : `<p class="muted">還沒有對話。</p>`}`;
+
+  $("#mgo")?.addEventListener("click", () => act(async () => {
+    const body = ct.role === "parent"
+      ? { studentId: $("#mkid").value, otherUserId: $("#mwho").value }
+      : { studentId: $("#mwho").value.split("|")[0], otherUserId: $("#mwho").value.split("|")[1] };
+    const r = await api("/messages/start", { method: "POST", body });
+    location.hash = `#/messages/${r.id}`;
+  }));
+}
+
+async function renderConversation(id) {
+  let data;
+  try { data = await api(`/messages/${id}`); } catch (e) { view.innerHTML = `<p>${esc(e.message)}</p>`; return; }
+
+  const bubble = (m) => `
+    <div class="msg ${m.senderId === data.me ? "mine" : ""}">
+      ${m.body ? `<div class="bubble">${linkify(m.body)}</div>` : ""}
+      ${m.imageId ? thumbs([m.imageId]) : ""}
+      <span class="time">${fmtTime(m.createdAt)}</span>
+    </div>`;
+
+  view.innerHTML = `
+    <div class="spread">
+      <button class="ghost small" onclick="location.hash='#/messages'">‹ 返回</button>
+      <strong>${esc(data.otherName)}</strong>
+      <span class="muted">${data.seatNo ?? ""} 號 ${esc(data.studentName)}</span>
+    </div>
+    ${data.otherQuiet ? `<div class="notice" style="margin-top:10px">老師目前在勿擾時段，訊息會在時段結束後通知老師。</div>` : ""}
+    <div id="thread" class="thread">${data.messages.length >= 50 ? `<p style="text-align:center"><button class="small ghost" id="older">載入更早的訊息</button></p>` : ""}${data.messages.map(bubble).join("") || `<p class="muted" style="text-align:center">還沒有訊息，打聲招呼吧。</p>`}</div>
+    ${data.canSend ? `
+    <div class="composer">
+      <label class="filebtn ghost small" title="傳送圖片">📷<input id="mfile" type="file" accept="image/*" hidden /></label>
+      <textarea id="mtext" maxlength="1000" placeholder="輸入訊息…" rows="1"></textarea>
+      <button id="msend">傳送</button>
+    </div>
+    <p class="muted" style="font-size:12px;margin-top:4px">訊息會保留紀錄、無法刪除，請留意用語。</p>` : `<p class="notice">此對話已停用（綁定已撤銷或老師已離開班級）。</p>`}`;
+
+  const thread = $("#thread");
+  window.scrollTo(0, document.body.scrollHeight);
+  let last = data.messages.at(-1)?.createdAt ?? 0;
+  let oldest = data.messages[0]?.createdAt ?? 0;
+
+  $("#older")?.addEventListener("click", () => act(async () => {
+    const r = await api(`/messages/${id}?before=${oldest}`);
+    if (!r.messages.length) { $("#older").remove(); return; }
+    oldest = r.messages[0].createdAt;
+    $("#older").parentElement.insertAdjacentHTML("afterend", r.messages.map(bubble).join(""));
+    if (r.messages.length < 50) $("#older").remove();
+  }));
+
+  const refresh = async () => {
+    if (document.hidden || !location.hash.startsWith(`#/messages/${id}`)) return;
+    const r = await api(`/messages/${id}`).catch(() => null);
+    const fresh = r?.messages.filter((m) => m.createdAt > last) ?? [];
+    if (fresh.length) {
+      thread.querySelector(".muted")?.remove();
+      thread.insertAdjacentHTML("beforeend", fresh.map(bubble).join(""));
+      last = fresh.at(-1).createdAt;
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+  };
+  route.poll = setInterval(refresh, 20000);
+
+  const send = async (payload) => {
+    const m = await api(`/messages/${id}`, { method: "POST", body: payload });
+    thread.querySelector(".muted")?.remove();
+    thread.insertAdjacentHTML("beforeend", bubble(m));
+    last = m.createdAt;
+    window.scrollTo(0, document.body.scrollHeight);
+  };
+  $("#msend")?.addEventListener("click", () => act(async () => {
+    const text = $("#mtext").value.trim();
+    if (!text) return;
+    $("#msend").disabled = true;
+    try { await send({ body: text }); $("#mtext").value = ""; } finally { $("#msend").disabled = false; }
+  }));
+  $("#mfile")?.addEventListener("change", (ev) => act(async () => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    toast("壓縮上傳中…");
+    const imageId = await uploadImage(f, `kind=message&conv=${encodeURIComponent(id)}`);
+    await send({ imageId });
+    ev.target.value = "";
+  }));
+  // 讀完後更新分頁上的未讀數
+  api("/me").then((m) => { ME.unreadMessages = m.unreadMessages; renderTabs(); route.markTabs(); }).catch(() => {});
 }
 
 /* ---------- 請假 ---------- */
@@ -288,7 +715,7 @@ async function renderLeave() {
         <span class="badge ${r.status === "pending" ? "warn" : ""}">${LEAVE_STATUS[r.status]}</span>
       </div>
       <p>${r.startDate}${r.endDate !== r.startDate ? " ～ " + r.endDate : ""}${r.periods ? `（第 ${esc(r.periods)} 節）` : "（整天）"}</p>
-      ${r.note ? `<p class="muted">${esc(r.note)}</p>` : ""}
+      ${r.note ? `<p class="muted">${linkify(r.note)}</p>` : ""}
       ${r.status === "pending" && ME.user.roles.homeroom ? `
         <p class="row" style="margin-top:8px">
           <button class="small" data-rev="${r.id}" data-d="approve">核准</button>
@@ -378,6 +805,9 @@ async function renderAdmin() {
       <p id="iout" style="margin-top:8px"></p>
     </div>
 
+    <h2 class="no-print">圖片空間</h2>
+    <div class="card no-print" id="usage"><p class="muted">計算中…</p></div>
+
     <h2 class="no-print">資料備份</h2>
     <div class="card no-print">
       <p class="muted">匯出整班資料（JSON），換年級、交接或學期結束前請先備份。</p>
@@ -393,6 +823,12 @@ async function renderAdmin() {
   view.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () =>
     confirm("確定移除這位科任？") &&
     act(async () => { await api(`/admin/members/${b.dataset.rm}`, { method: "DELETE" }); renderAdmin(); }, "已移除")));
+  api("/admin/usage").then((u) => {
+    const mb = (n) => (n / 1e6).toFixed(1);
+    const pct = Math.round((u.bytes / u.limit) * 100);
+    $("#usage").innerHTML = `<p>已使用 ${mb(u.bytes)} MB / ${mb(u.limit)} MB（${pct}%），共 ${u.count} 張</p>
+      <div class="bar"><span style="width:${Math.min(pct, 100)}%"></span></div>`;
+  }).catch(() => {});
   $("#cbtn").addEventListener("click", () => act(async () => {
     await api("/admin/class", { method: "PUT", body: { className: $("#cn").value, schoolYear: Number($("#cy").value) } });
     location.reload();

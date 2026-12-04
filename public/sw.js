@@ -1,5 +1,5 @@
 // Service Worker：只快取 App 外殼；/api/* 一律走網路，不快取個資
-const CACHE = "homeroom-v1";
+const CACHE = "homeroom-v3";
 const SHELL = ["/", "/index.html", "/app.js", "/styles.css", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (e) => {

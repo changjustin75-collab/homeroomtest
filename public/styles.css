@@ -97,3 +97,78 @@ th { color: var(--muted); font-weight: 500; }
 }
 .slip { font-size: 14px; }
 .slip code { font-size: 20px; letter-spacing: 2px; font-weight: 700; }
+
+/* ---------- 附圖 ---------- */
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 10px; }
+.thumbs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; background: #eee; }
+.thumbs.edit:empty { display: none; }
+.thumb { position: relative; }
+.thumb .x {
+  position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 0;
+  border-radius: 50%; background: rgba(0,0,0,.6); border: none; font-size: 16px; line-height: 26px;
+}
+.filebtn {
+  display: inline-flex; align-items: center; justify-content: center; margin: 0;
+  padding: 10px 16px; border-radius: 10px; cursor: pointer; font-size: 15px;
+  border: 1px solid var(--green); color: var(--green); background: #fff; flex: 0 0 auto;
+}
+.filebtn.small { padding: 8px 10px; }
+.lightbox {
+  position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.88);
+  display: flex; align-items: center; justify-content: center; padding: 16px; cursor: zoom-out;
+}
+.lightbox img { max-width: 100%; max-height: 100%; border-radius: 6px; }
+a { color: var(--green); word-break: break-all; }
+.bar { height: 8px; background: var(--green-soft); border-radius: 99px; overflow: hidden; margin-top: 8px; }
+.bar span { display: block; height: 100%; background: var(--green); }
+
+/* ---------- 訊息 ---------- */
+.dot {
+  display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 99px;
+  background: var(--warn); color: #fff; font-size: 11px; line-height: 18px; text-align: center;
+}
+.card.conv { display: block; color: inherit; text-decoration: none; }
+.card.conv .spread + .spread { margin-top: 4px; }
+.thread { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
+.msg { max-width: 82%; align-self: flex-start; display: flex; flex-direction: column; align-items: flex-start; }
+.msg.mine { align-self: flex-end; align-items: flex-end; }
+.bubble {
+  background: #fff; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px;
+  padding: 9px 12px; white-space: pre-wrap; line-height: 1.55; word-break: break-word;
+}
+.msg.mine .bubble { background: var(--green-soft); border-color: #cfe3db; border-radius: 14px 14px 4px 14px; }
+.msg .thumbs { grid-template-columns: 180px; margin-top: 4px; }
+.msg .time { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.composer {
+  position: sticky; bottom: calc(56px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end;
+  background: var(--bg); padding: 8px 0;
+}
+.composer textarea { min-height: 42px; max-height: 140px; resize: none; }
+.composer button { flex: 0 0 auto; }
+
+/* ---------- 聯絡簿輔助工具 ---------- */
+.tools { display: grid; gap: 8px; margin-bottom: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  padding: 6px 10px; font-size: 13px; border-radius: 99px;
+  background: var(--green-soft); color: var(--green); border: 1px solid #cfe3db;
+}
+.chip.edit { background: #fff; color: var(--muted); border-color: var(--line); }
+.tools select { flex: 1 1 auto; }
+
+/* ---------- 大字顯示：深底大字，教室後排也看得清楚 ---------- */
+.projector {
+  position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column;
+  background: #12241f; color: #fff;
+}
+.pj-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: rgba(255,255,255,.06); }
+.pj-btn { background: transparent; border: 1px solid rgba(255,255,255,.35); color: #fff; padding: 6px 14px; font-size: 18px; }
+.pj-date { font-size: 24px; font-weight: 700; min-width: 8em; text-align: center; }
+.pj-gap { flex: 1; }
+.pj-body { flex: 1; overflow: hidden; padding: 2.5vh 4vw; line-height: 1.5; }
+.pj-body section { margin-bottom: .6em; }
+.pj-body h3 { margin: 0 0 .1em; font-size: .75em; color: #f1c86b; }
+.pj-body p { margin: 0; white-space: pre-wrap; }
+.pj-imgs { display: flex; gap: .3em; margin-top: .2em; }
+.pj-imgs img { height: 3.2em; border-radius: 6px; }
+.pj-empty { opacity: .6; text-align: center; margin-top: 20vh; }

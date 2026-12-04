@@ -5,6 +5,7 @@ import { students, guardians, inviteCodes, classMembers, userSettings } from "..
 import { requireLogin } from "../lib/session";
 import { notifyUsers } from "../lib/notify";
 import { clip, isHHMM, newId } from "../lib/util";
+import { unreadCount } from "./messages";
 
 /** 目前使用者、家長綁定、科任加入、個人設定 */
 export const me = new Hono<AppEnv>();
@@ -34,6 +35,7 @@ me.get("/", async (c) => {
     children: myGuardians,
     settings: settings ?? { quietStart: null, quietEnd: null },
     vapidPublicKey: c.get("cfg").vapidPublic,
+    unreadMessages: await unreadCount(db, c.get("classId"), user.id, user.roles.parentOf),
   });
 });
 

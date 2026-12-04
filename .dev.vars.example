@@ -1,0 +1,5 @@
+# 部署時 Cloudflare 會依這份清單出現填寫表單（Deploy 按鈕）
+# 本機開發：複製成 .dev.vars 並填入測試值
+SETUP_CODE=
+GOOGLE_CLIENT_ID=pending
+GOOGLE_CLIENT_SECRET=pending
