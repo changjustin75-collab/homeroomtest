@@ -1,0 +1,44 @@
+{
+  "name": "homeroomtest",
+  "version": "0.1.0",
+  "private": true,
+  "description": "班級聯絡簿：導師自行架設的親師聯絡系統（聯絡簿、簽閱、請假、推播）",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "predeploy": "wrangler d1 migrations apply DB --remote",
+    "deploy": "wrangler deploy",
+    "db:generate": "drizzle-kit generate",
+    "typecheck": "tsc --noEmit"
+  },
+  "cloudflare": {
+    "label": "班級聯絡簿",
+    "products": [
+      "Workers",
+      "D1",
+      "Queues"
+    ],
+    "bindings": {
+      "SETUP_CODE": {
+        "description": "自訂一組**設定密碼**（例如 6 位數字）。部署完成後第一次開啟網站時要輸入，用來確認你是導師。請自己記好，不要給家長。"
+      },
+      "GOOGLE_CLIENT_ID": {
+        "description": "Google 登入用。**還沒申請可以先填 `pending`**，部署完成後網站會顯示申請步驟與要填的網址，再到 Cloudflare 後台修改。"
+      },
+      "GOOGLE_CLIENT_SECRET": {
+        "description": "與上一欄同一組，**還沒申請可以先填 `pending`**。"
+      }
+    }
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "drizzle-kit": "^0.31.11",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.171.0"
+  }
+}

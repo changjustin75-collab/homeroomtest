@@ -1,0 +1,47 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "homeroomtest",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+
+  // 前端 PWA（public/）由 Static Assets 免費託管；/api/* 才進 Worker
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // 不寫 database_id：首次部署時自動建立資料庫（Deploy 按鈕與 wrangler 都支援）
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "homeroom-db",
+      "migrations_dir": "migrations","database_id": "a5526dbf-2e93-4630-8d61-b264fdfbec22"
+    }
+  ],
+
+  // 推播佇列：每批 5 則，避免超過免費方案 10ms CPU
+  "queues": {
+    "producers": [{ "binding": "PUSH_QUEUE", "queue": "homeroom-push" }],
+    "consumers": [
+      {
+        "queue": "homeroom-push",
+        "max_batch_size": 5,
+        "max_batch_timeout": 5,
+        "max_retries": 3
+      }
+    ]
+  },
+
+  // ⚠ Cron 是 UTC 時間（台灣 = UTC+8）
+  "triggers": {
+    "crons": [
+      "0 8 * * 1-5", // 台灣 16:00（週一至五）：彙整今日聯絡簿並推播
+      "*/30 * * * *" // 每 30 分鐘：勿擾時段結束後補發通知
+    ]
+  }
+
+  // 本檔不含任何個人或班級資料，可以放在公開的 GitHub。
+  // 需要的 secrets 見 .dev.vars.example；班級設定在網站的首次設定精靈完成。
+}
